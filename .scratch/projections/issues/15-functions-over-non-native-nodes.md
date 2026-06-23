@@ -1,6 +1,6 @@
 # Update functions to handle non-native nodes
 
-Status: ready-for-human
+Status: done (audit) - `.scratch/projections/function-audit.md`. Transparency-by-default oracle; full element surface code-read + candidates live-confirmed. Most arms already correct (`properties`/`keys`/`values` hidden-aware, `id`/`type`/`labels`/`startNode`/`endNode` transparent, topology via issue 27). One defect fixed: issue 34 (`propertySize` returned 0 over virtual elements - now reads the value binding-aware and reports the real metric). One flagged-then-kept: issue 35 (`valueType` reports `"VIRTUAL_NODE"` - closed by design; introspection, not the data surface).
 
 ## Parent
 
