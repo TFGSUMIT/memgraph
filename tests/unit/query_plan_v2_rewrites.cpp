@@ -27,6 +27,7 @@
 #include <optional>
 #include <set>
 #include <vector>
+
 #include "query/plan_v2/egraph/egraph.hpp"
 #include "query/plan_v2/egraph/egraph_internal.hpp"
 #include "query/plan_v2/resolve/analysis.hpp"
