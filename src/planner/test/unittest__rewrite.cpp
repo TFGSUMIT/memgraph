@@ -71,13 +71,13 @@ TEST(ArmingIndex, CollectArmedUnionsAlwaysArmedWithActiveSymbols) {
 
 TEST(ArmingIndex, DedupesARuleRootedAtOneSymbolTwice) {
   // merge_vars roots both its patterns at Op::Var; it must index once.
-  auto const rules = RuleSet<EGraph<Op, NoAnalysis>>::Builder{}.add_rule(make_merge_vars_rule()).build();
+  auto const rules = TestRuleSet::Builder{}.add_rule(make_merge_vars_rule()).build();
   auto const index = BuildArmingIndex(rules);
   EXPECT_EQ(AsVec(index.rules_for_symbol(Op::Var)), (std::vector<std::size_t>{0}));
 }
 
 TEST(ArmingIndex, BuildsFromRealRuleSetInRuleIndexOrder) {
-  auto const rules = RuleSet<EGraph<Op, NoAnalysis>>::Builder{}
+  auto const rules = TestRuleSet::Builder{}
                          .add_rule(make_idempotent_f_rule())  // index 0: {F}
                          .add_rule(make_chain_join_rule())    // index 1: {F, F2}
                          .build();
@@ -90,13 +90,13 @@ TEST(ArmingIndex, BuildsFromRealRuleSetInRuleIndexOrder) {
 // --- Active set: parent-closure to max pattern depth (Stage 3) ---
 
 TEST(ActiveSet, MaxPatternDepthIsTheDeepestRulePattern) {
-  auto const mixed = RuleSet<EGraph<Op, NoAnalysis>>::Builder{}
+  auto const mixed = TestRuleSet::Builder{}
                          .add_rule(make_idempotent_f_rule())  // F(?x, ?x): depth 1
                          .add_rule(make_double_neg_rule())    // Neg(Neg(?x)): depth 2
                          .build();
   EXPECT_EQ(MaxRuleSetPatternDepth(mixed), 2U);
 
-  auto const leaf = RuleSet<EGraph<Op, NoAnalysis>>::Builder{}
+  auto const leaf = TestRuleSet::Builder{}
                         .add_rule(make_merge_vars_rule())  // Var: depth 0
                         .build();
   EXPECT_EQ(MaxRuleSetPatternDepth(leaf), 0U);
@@ -153,14 +153,16 @@ void ExpectSameShapeUnderBothModes(BuildAndSaturate build_and_saturate) {
 }  // namespace
 
 TEST(IncrementalArming, IncrementalEqualsFull) {
-  EGraph<Op, NoAnalysis> arm_all_eg;
+  TypedTestEGraph arm_all_typed;
+  auto &arm_all_eg = arm_all_typed.core();
   BuildNegChain(arm_all_eg, 8);
-  TestRewriter arm_all{arm_all_eg, TestRuleSet::Build(make_double_neg_rule())};
+  TestRewriter arm_all{arm_all_typed, TestRuleSet::Build(make_double_neg_rule())};
   auto const arm_all_result = arm_all.saturate(RewriteConfig::Unlimited(), ArmingMode::Full);
 
-  EGraph<Op, NoAnalysis> incremental_eg;
+  TypedTestEGraph incremental_typed;
+  auto &incremental_eg = incremental_typed.core();
   BuildNegChain(incremental_eg, 8);
-  TestRewriter incremental{incremental_eg, TestRuleSet::Build(make_double_neg_rule())};
+  TestRewriter incremental{incremental_typed, TestRuleSet::Build(make_double_neg_rule())};
   auto const incremental_result = incremental.saturate(RewriteConfig::Unlimited(), ArmingMode::Incremental);
 
   // Same fixpoint = same final shape (rewrite counts can differ by schedule).
@@ -183,14 +185,16 @@ TEST(IncrementalArming, IncrementalEqualsFullForMultiPatternRule) {
     for (int i = 0; i < 6; ++i) eg.emplace(Op::Var, static_cast<uint64_t>(i));
     for (int i = 0; i < 24; ++i) eg.emplace(Op::A, static_cast<uint64_t>(i));
   };
-  EGraph<Op, NoAnalysis> arm_all_eg;
+  TypedTestEGraph arm_all_typed;
+  auto &arm_all_eg = arm_all_typed.core();
   build(arm_all_eg);
-  TestRewriter arm_all{arm_all_eg, TestRuleSet::Build(make_merge_vars_rule())};
+  TestRewriter arm_all{arm_all_typed, TestRuleSet::Build(make_merge_vars_rule())};
   arm_all.saturate(RewriteConfig::Unlimited(), ArmingMode::Full);
 
-  EGraph<Op, NoAnalysis> incremental_eg;
+  TypedTestEGraph incremental_typed;
+  auto &incremental_eg = incremental_typed.core();
   build(incremental_eg);
-  TestRewriter incremental{incremental_eg, TestRuleSet::Build(make_merge_vars_rule())};
+  TestRewriter incremental{incremental_typed, TestRuleSet::Build(make_merge_vars_rule())};
   auto const incremental_result = incremental.saturate(RewriteConfig::Unlimited(), ArmingMode::Incremental);
 
   EXPECT_TRUE(incremental_result.saturated());
@@ -200,9 +204,10 @@ TEST(IncrementalArming, IncrementalEqualsFullForMultiPatternRule) {
 }
 
 TEST(IncrementalArming, ReSaturatingASettledGraphDoesNoWork) {
-  EGraph<Op, NoAnalysis> eg;
+  TypedTestEGraph typed_eg;
+  auto &eg = typed_eg.core();
   BuildNegChain(eg, 8);
-  TestRewriter rewriter{eg, TestRuleSet::Build(make_double_neg_rule())};
+  TestRewriter rewriter{typed_eg, TestRuleSet::Build(make_double_neg_rule())};
   rewriter.saturate(RewriteConfig::Unlimited(), ArmingMode::Incremental);
 
   // A settled graph has touched nothing, so re-saturating arms nothing and
@@ -233,14 +238,15 @@ TEST(IncrementalArming, IncrementalEqualsFullWhenDeepEntryMatchGrowsFromUntouche
   // an untouched inner chain leaves the inner Neg (the entry) outside the active set,
   // so the rule matches all candidates instead of active-restricted ones.
   ExpectSameShapeUnderBothModes([](ArmingMode mode) -> std::pair<std::size_t, std::size_t> {
-    EGraph<Op, NoAnalysis> eg;
+    TypedTestEGraph typed_eg;
+    auto &eg = typed_eg.core();
     // Padding keeps the post-growth active set a sparse slice, so the
     // per-candidate path (not the >=half short-circuit) is exercised.
     for (int i = 0; i < 24; ++i) eg.emplace(Op::A, static_cast<uint64_t>(i));
     auto const x = eg.emplace(Op::Var, 1).eclass_id;
     auto const inner = eg.emplace(Op::Neg, {x}).eclass_id;  // Neg(x); no Neg(Neg) yet
 
-    TestRewriter rewriter{eg, TestRuleSet::Build(make_double_neg_rule())};
+    TestRewriter rewriter{typed_eg, TestRuleSet::Build(make_double_neg_rule())};
     rewriter.saturate(RewriteConfig::Unlimited(), mode);  // settles, drains touched-set
 
     auto const outer = eg.emplace(Op::Neg, {inner}).eclass_id;  // grow Neg(Neg(x))
@@ -257,11 +263,12 @@ TEST(IncrementalArming, IncrementalEqualsFullAcrossReSaturateForRootEntryRule) {
   // root-entry, so it uses the per-candidate restriction - the grown match must
   // still be found, and Incremental must equal Full.
   ExpectSameShapeUnderBothModes([](ArmingMode mode) -> std::pair<std::size_t, std::size_t> {
-    EGraph<Op, NoAnalysis> eg;
+    TypedTestEGraph typed_eg;
+    auto &eg = typed_eg.core();
     for (int i = 0; i < 24; ++i) eg.emplace(Op::A, static_cast<uint64_t>(i));
     auto const y = eg.emplace(Op::Var, 1).eclass_id;
 
-    TestRewriter rewriter{eg, TestRuleSet::Build(make_idempotent_f_rule())};
+    TestRewriter rewriter{typed_eg, TestRuleSet::Build(make_idempotent_f_rule())};
     rewriter.saturate(RewriteConfig::Unlimited(), mode);  // no F yet
 
     auto const f = eg.emplace(Op::F, {y, y}).eclass_id;  // grow F(y,y) -> matches F(?x,?x)
@@ -278,9 +285,10 @@ TEST(IncrementalArming, ModeSwitchOnOneRewriterMatchesAllIncremental) {
   // `middle` pass (Full or Incremental) between two growths reaches the same
   // fixpoint either way.
   ExpectSameShapeUnderBothModes([](ArmingMode middle) -> std::pair<std::size_t, std::size_t> {
-    EGraph<Op, NoAnalysis> eg;
+    TypedTestEGraph typed_eg;
+    auto &eg = typed_eg.core();
     auto top = BuildNegChain(eg, 6);
-    TestRewriter rewriter{eg, TestRuleSet::Build(make_double_neg_rule())};
+    TestRewriter rewriter{typed_eg, TestRuleSet::Build(make_double_neg_rule())};
     rewriter.saturate(RewriteConfig::Unlimited(), ArmingMode::Incremental);  // consume full_arm_pending_
 
     // Grow two Neg levels and fold them with `middle`. When middle is Full it
@@ -307,9 +315,10 @@ TEST(IncrementalArming, SetRulesUnderIncrementalRearmsForTheNewRules) {
   // Replacing the rule set mid-session must re-arm from scratch on the next
   // incremental pass (full_arm_pending_). A freshly-installed rule was never armed by
   // any prior touched-set, so without the full re-arm it would never fire.
-  EGraph<Op, NoAnalysis> eg;
+  TypedTestEGraph typed_eg;
+  auto &eg = typed_eg.core();
   BuildNegChain(eg, 4);
-  TestRewriter rewriter{eg};
+  TestRewriter rewriter{typed_eg};
 
   // First rule set matches nothing: settles in a no-op pass, clearing full_arm_pending_.
   rewriter.set_rules(TestRuleSet::Build(make_idempotent_f_rule()));  // F(?x,?x): no F present
@@ -331,7 +340,8 @@ TEST(IncrementalArming, IncrementalReRunsAlwaysArmedRuleOnSettledGraph) {
   // e-class, so the arming index marks it ALWAYS armed: unlike a symbol-rooted rule
   // it must be re-run on every incremental pass even when the touched-set is empty. A
   // counter proves it fires end to end through saturate(Incremental).
-  EGraph<Op, NoAnalysis> eg;
+  TypedTestEGraph typed_eg;
+  auto &eg = typed_eg.core();
   for (uint64_t i = 0; i < 3; ++i) eg.emplace(Op::Var, i);
 
   std::size_t matches = 0;
@@ -339,7 +349,7 @@ TEST(IncrementalArming, IncrementalReRunsAlwaysArmedRuleOnSettledGraph) {
       TestRewriteRule::Builder{"count_any"}
           .pattern(make_var_pattern(kVarRoot))                                  // symbol-less root -> always armed
           .apply([&matches](TestRuleContext &, Match const &) { ++matches; });  // observes, never merges
-  TestRewriter rewriter{eg, TestRuleSet::Build(std::move(counting_rule))};
+  TestRewriter rewriter{typed_eg, TestRuleSet::Build(std::move(counting_rule))};
 
   auto const first = rewriter.saturate(RewriteConfig::Unlimited(), ArmingMode::Incremental);
   ASSERT_TRUE(first.saturated());

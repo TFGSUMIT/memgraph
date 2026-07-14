@@ -50,8 +50,9 @@ using rewrite::RewriteRule;
 using rewrite::RuleContext;
 using rewrite::RuleSet;
 
-using FuzzGraph = EGraph<FuzzSymbol, FuzzAnalysis>;
-using FuzzRule = RewriteRule<FuzzGraph>;
+using FuzzGraph = EGraph<FuzzSymbol, FuzzAnalysis>;  // core graph: seeded/queried directly
+using memgraph::planner::core::fuzz::FuzzTypedEGraph;
+using FuzzRule = RewriteRule<FuzzTypedEGraph>;  // the rewrite engine drives a TypedEGraph
 
 [[noreturn]] void fail(char const *what) {
   std::fprintf(stderr, "incremental arming divergence: %s\n", what);
@@ -68,8 +69,8 @@ constexpr PatternVar kX{0};
 constexpr PatternVar kRoot{1};
 constexpr PatternVar kY{2};
 
-auto make_rules() -> RuleSet<FuzzGraph> {
-  auto merge_root_x = [](RuleContext<FuzzGraph> &ctx, Match const &m) { ctx.merge(m[kRoot], m[kX]); };
+auto make_rules() -> RuleSet<FuzzTypedEGraph> {
+  auto merge_root_x = [](RuleContext<FuzzTypedEGraph> &ctx, Match const &m) { ctx.merge(m[kRoot], m[kX]); };
 
   auto plus = FuzzRule::Builder{"plus_idem"}
                   .pattern(Pattern<FuzzSymbol>::build(kRoot, FuzzSymbol::Plus, {Var{kX}, Var{kX}}))
@@ -85,23 +86,24 @@ auto make_rules() -> RuleSet<FuzzGraph> {
   // re-firing is a no-op. This is the only rule here that creates e-nodes, so it
   // is what exercises touched-set insert recording and the incremental matcher
   // reindex for new classes.
-  auto commute_plus =
-      FuzzRule::Builder{"plus_comm"}
-          .pattern(Pattern<FuzzSymbol>::build(kRoot, FuzzSymbol::Plus, {Var{kX}, Var{kY}}))
-          .apply([](RuleContext<FuzzGraph> &ctx, Match const &m) {
-            auto const swapped =
-                ctx.emplace(FuzzSymbol::Plus, memgraph::utils::small_vector<EClassId>{m[kY], m[kX]}).eclass_id;
-            ctx.merge(m[kRoot], swapped);
-          });
-  return RuleSet<FuzzGraph>::Build(std::move(plus), std::move(mul), std::move(double_f), std::move(commute_plus));
+  auto commute_plus = FuzzRule::Builder{"plus_comm"}
+                          .pattern(Pattern<FuzzSymbol>::build(kRoot, FuzzSymbol::Plus, {Var{kX}, Var{kY}}))
+                          .apply([](RuleContext<FuzzTypedEGraph> &ctx, Match const &m) {
+                            // Mint Plus(y, x) through the typed Make so the new e-class is tracked
+                            // for the incremental matcher reindex (the path this fuzzer exercises).
+                            auto const swapped = ctx.Make<FuzzSymbol::Plus>(m[kY], m[kX]);
+                            ctx.merge(m[kRoot], swapped);
+                          });
+  return RuleSet<FuzzTypedEGraph>::Build(std::move(plus), std::move(mul), std::move(double_f), std::move(commute_plus));
 }
 
 // Build a random e-graph from the fuzz bytes. Deterministic: the same bytes
 // always produce the same graph, so the two saturations start identical. `pool`
 // is filled with the seeded e-class ids (the probe set for the partition check);
 // because construction is deterministic, both runs get identical pool ids.
-auto build_graph(uint8_t const *data, size_t size, std::vector<EClassId> &pool) -> FuzzGraph {
-  FuzzGraph eg;
+auto build_graph(uint8_t const *data, size_t size, std::vector<EClassId> &pool) -> FuzzTypedEGraph {
+  FuzzTypedEGraph typed;
+  auto &eg = typed.core();
   ProcessingContext<FuzzSymbol> ctx;
   pool.clear();
   pool.push_back(eg.emplace(FuzzSymbol::A, 0).eclass_id);
@@ -129,7 +131,7 @@ auto build_graph(uint8_t const *data, size_t size, std::vector<EClassId> &pool) 
     }
   }
   if (eg.needs_rebuild()) eg.rebuild(ctx);
-  return eg;
+  return typed;
 }
 
 // The partition the probe set falls into under `eg`, normalized to a canonical
@@ -168,13 +170,13 @@ extern "C" auto LLVMFuzzerTestOneInput(uint8_t const *data, size_t size) -> int 
   // merge redundant in one order is a no-op in another), so compare the graph.
   // Incremental only skips rules/prunes candidates, so its merges are a subset of
   // Full's; equal counts plus the sharp fixpoint oracle below pin them equal.
-  if (incremental_eg.num_classes() != arm_all_eg.num_classes()) fail("e-class count differs");
-  if (incremental_eg.num_live_nodes() != arm_all_eg.num_live_nodes()) fail("live-node count differs");
+  if (incremental_eg.core().num_classes() != arm_all_eg.core().num_classes()) fail("e-class count differs");
+  if (incremental_eg.core().num_live_nodes() != arm_all_eg.core().num_live_nodes()) fail("live-node count differs");
 
   // Structural check beyond counts: the two runs must merge the seeded nodes into
   // the exact same equivalence classes. Catches a divergence that happened to
   // preserve both counts.
-  if (partition_labels(arm_all_eg, arm_all_pool) != partition_labels(incremental_eg, incremental_pool)) {
+  if (partition_labels(arm_all_eg.core(), arm_all_pool) != partition_labels(incremental_eg.core(), incremental_pool)) {
     fail("merge partition over seeded nodes differs between full and incremental");
   }
 
