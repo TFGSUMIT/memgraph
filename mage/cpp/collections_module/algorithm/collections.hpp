@@ -1,4 +1,4 @@
-// Copyright 2025 Memgraph Ltd.
+// Copyright 2026 Memgraph Ltd.
 //
 // Use of this software is governed by the Business Source License
 // included in the file licenses/BSL.txt; by using this file, you agree to be bound by the terms of the Business Source
@@ -105,6 +105,20 @@ constexpr std::string_view kArgumentListFlatten = "list";
 constexpr std::string_view kProcedureFrequenciesAsMap = "frequencies_as_map";
 constexpr std::string_view kArgumentListFrequenciesAsMap = "coll";
 
+/* disjunction constants */
+constexpr std::string_view kProcedureDisjunction = "disjunction";
+constexpr std::string_view kDisjunctionArg1 = "list1";
+constexpr std::string_view kDisjunctionArg2 = "list2";
+
+/* subtract constants */
+constexpr std::string_view kProcedureSubtract = "subtract";
+constexpr std::string_view kSubtractArg1 = "list1";
+constexpr std::string_view kSubtractArg2 = "list2";
+
+/* duplicates constants */
+constexpr std::string_view kProcedureDuplicates = "duplicates";
+constexpr std::string_view kDuplicatesArg1 = "coll";
+
 void SetResult(mgp::Result &result, const mgp::Value &value);
 
 void SumLongs(mgp_list *args, mgp_func_context *ctx, mgp_func_result *res, mgp_memory *memory);
@@ -144,5 +158,11 @@ void Partition(mgp_list *args, mgp_graph *memgraph_graph, mgp_result *result, mg
 void Flatten(mgp_list *args, mgp_func_context *ctx, mgp_func_result *res, mgp_memory *memory);
 
 void FrequenciesAsMap(mgp_list *args, mgp_func_context *ctx, mgp_func_result *res, mgp_memory *memory);
+
+void Disjunction(mgp_list *args, mgp_func_context *ctx, mgp_func_result *res, mgp_memory *memory);
+
+void Subtract(mgp_list *args, mgp_func_context *ctx, mgp_func_result *res, mgp_memory *memory);
+
+void Duplicates(mgp_list *args, mgp_func_context *ctx, mgp_func_result *res, mgp_memory *memory);
 
 }  // namespace Collections
